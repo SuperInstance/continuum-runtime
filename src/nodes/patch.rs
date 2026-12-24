@@ -253,6 +253,13 @@ pub fn run_patch(id: &str, run_dir: &Path, step_delay_ms: u64) -> i32 {
         }
     };
 
+    // This child is the only writer of its two files: heal them before
+    // reading, so later appends start on a fresh line.
+    for path in [&paths.active_log, &paths.ledger] {
+        if let Err(e) = crate::stream::drop_torn_tail(path) {
+            eprintln!("patch log {}: {e}", path.display());
+        }
+    }
     let mut log: Vec<LogEntry> = match read_json_lines(&paths.active_log) {
         Ok(l) => l,
         Err(e) => {

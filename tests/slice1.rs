@@ -695,3 +695,43 @@ fn rerunning_a_completed_run_is_a_noop() {
     let (verdict, report) = verify(&f.run_dir(), Some(&input));
     assert!(verdict, "{report}");
 }
+
+/// A torn final line (power loss, full disk) must not be appended onto:
+/// resume drops the fragment, and the run re-derives to the clean result.
+/// Checked for the stream and for a patch log, resumed twice so that a
+/// fused line would be caught once it is no longer the last one.
+#[test]
+fn torn_tails_are_dropped_before_appending() {
+    let f = RunFixture::new("torn");
+    alpha_beta_manifests(&f);
+    let events: Vec<_> = (0..3).map(|i| event(i, "ingest", "ping", 0.5)).collect();
+    let input = f.write_input("in.ctev", &events);
+    let run = f.run_dir();
+    let go = || {
+        let status = runtime_command(&run, &input, &f.manifests_dir())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "run failed: {status}");
+    };
+    go();
+    let stream = run.join("stream.jsonl");
+    let log = run.join("patches/alpha/active-log.jsonl");
+    let clean = std::fs::read(&stream).unwrap();
+    for path in [&stream, &log] {
+        let len = std::fs::metadata(path).unwrap().len();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_len(len - 20)
+            .unwrap();
+    }
+    go();
+    go();
+    assert_eq!(std::fs::read(&stream).unwrap(), clean, "stream differs from clean run");
+    for line in std::fs::read_to_string(&log).unwrap().lines() {
+        serde_json::from_str::<serde_json::Value>(line).expect("patch log line is whole");
+    }
+}

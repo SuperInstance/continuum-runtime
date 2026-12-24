@@ -4,6 +4,26 @@
 shared chrono-tensor event stream, waking patches on event triggers rather
 than polling them.**
 
+**What runs:** slice 1, the stream core. **What is a sketch:** deadband,
+entrainment, jepa and the boundary driver's mechanism (README stubs under
+`src/`). **What is not here:** model calls. The slice-1 patches are small pure
+functions.
+
+## Run it
+
+```bash
+git clone https://github.com/SuperInstance/continuum-runtime.git
+cd continuum-runtime
+cargo build
+cargo test
+./scripts/kill-check.sh   # Linux; needs bash, python3 and GNU stat
+```
+
+The last script SIGKILLs a patch and then the runtime mid-run, restarts, and
+ends with `KILL CHECK: PASS`. That covers a process dying. It does not cover
+power loss: nothing is `fsync`ed. A torn final line in the stream or a patch log
+is dropped on restart, before anything is appended after it.
+
 ## Who it's for
 
 Builders working one layer below the beam-quilt design study: people who

@@ -66,6 +66,24 @@ impl From<std::io::Error> for StreamError {
     }
 }
 
+/// Cut an unterminated final line off a line file before a writer appends
+/// to it; otherwise the next record fuses with the fragment and the file
+/// stops parsing. The fragment never was a record: its writer did not
+/// finish, so nothing downstream was told it happened.
+pub fn drop_torn_tail(path: &Path) -> std::io::Result<()> {
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if bytes.is_empty() || bytes.ends_with(b"\n") {
+        return Ok(());
+    }
+    let keep = bytes.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+    eprintln!("{}: dropping {} bytes of torn final line", path.display(), bytes.len() - keep);
+    OpenOptions::new().write(true).open(path)?.set_len(keep as u64)
+}
+
 /// An open append-only stream file.
 pub struct Stream {
     path: PathBuf,
@@ -74,7 +92,9 @@ pub struct Stream {
 
 impl Stream {
     /// Open (creating if absent) the stream at `path` for appending.
+    /// A torn final line is dropped first (see `drop_torn_tail`).
     pub fn open(path: &Path) -> Result<Stream, StreamError> {
+        drop_torn_tail(path)?;
         let file = OpenOptions::new()
             .create(true)
             .append(true)
@@ -115,9 +135,8 @@ impl Stream {
 /// record's `pos` equals its line index. A torn (unterminated) final
 /// line stops the read and is reported inside the result: the records
 /// before it are returned, and the caller decides whether a torn tail is
-/// acceptable in context (`verify` fails on it; the engine loop, which
-/// resumes from complete records only, tolerates it by construction —
-/// it never re-appends what it can see).
+/// acceptable in context (`verify` fails on it; the engine loop drops it in
+/// `Stream::open` before it appends anything).
 pub fn read_all(path: &Path) -> Result<Vec<Transmission>, StreamError> {
     read_all_with_tail(path).map(|(records, tail)| {
         if let Some(err) = tail {
